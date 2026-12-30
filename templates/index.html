@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>다중 LLM 챗봇</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <aside id="sidebar" class="sidebar" aria-label="대화 목록">
+    <button id="new-chat" class="new-chat" type="button">새 대화</button>
+    <ul id="sessions" class="sessions"></ul>
+    <a id="open-monitor" class="button" href="#monitor">모니터링</a>
+    <p class="hint">대화는 이 브라우저에만 저장됩니다.</p>
+  </aside>
+
+  <main id="chat" class="main">
+    <header class="topbar">
+      <button id="open-sidebar" class="button only-narrow" type="button" aria-expanded="false" aria-controls="sidebar">목록</button>
+      <label class="model-picker">
+        <span class="sr-only">모델</span>
+        <select id="model" disabled><option>모델 불러오는 중</option></select>
+      </label>
+      <span id="price" class="price"></span>
+      <button id="open-settings" class="button only-medium" type="button" aria-expanded="false" aria-controls="settings">옵션</button>
+      <button id="open-dev" class="button dev-toggle" type="button" aria-expanded="false" aria-controls="dev">개발자<span class="wide-text"> 모드</span></button>
+    </header>
+
+    <div id="scroller" class="scroller">
+      <div id="messages" class="messages"></div>
+    </div>
+
+    <form id="composer" class="composer">
+      <label class="sr-only" for="input">메시지</label>
+      <textarea id="input" rows="1" placeholder="메시지를 입력하세요"></textarea>
+      <button id="send" class="send" type="submit" disabled>보내기</button>
+    </form>
+    <p class="footnote"><span id="counter"></span>AI 답변은 틀릴 수 있습니다. 개인정보는 입력하지 마세요.</p>
+    <p id="status" class="sr-only" role="status"></p>
+  </main>
+
+  <main id="monitor" class="monitor" hidden>
+    <header class="monitor-head">
+      <h1>모니터링</h1>
+      <a class="button" href="#">대화로 돌아가기</a>
+    </header>
+    <p class="hint">이 브라우저에서 보낸 최근 요청 500건입니다. 시간은 전송 시점부터 잰 값이라 네트워크 지연을 포함합니다. 대화 내용은 기록하지 않습니다.</p>
+    <div class="monitor-tools">
+      <label><span class="sr-only">모델 필터</span><select id="metric-model"></select></label>
+      <button id="metric-clear" class="button" type="button">기록 삭제</button>
+    </div>
+    <dl id="metric-stats" class="stats"></dl>
+    <div id="metric-table" class="table-wrap" tabindex="0" role="region" aria-label="요청별 기록">
+      <table class="metrics">
+        <thead><tr>
+          <th scope="col">시각</th><th scope="col">모델</th><th scope="col">방식</th>
+          <th scope="col" class="number">첫 본문 수신</th><th scope="col" class="number">전체 응답</th>
+          <th scope="col" class="number">입력 토큰</th><th scope="col" class="number">출력 토큰</th>
+          <th scope="col">종료 사유</th>
+        </tr></thead>
+        <tbody id="metric-rows"></tbody>
+      </table>
+    </div>
+    <p id="metric-empty" class="metric-empty">아직 기록이 없습니다. 메시지를 보내면 여기에 나타납니다.</p>
+  </main>
+
+  <aside id="settings" class="settings" aria-label="생성 옵션">
+    <h2>생성 옵션</h2>
+    <label class="switch">
+      <span><strong>Stream 모드</strong><small>답변을 생성되는 대로 표시</small></span>
+      <input id="stream" type="checkbox" role="switch">
+    </label>
+    <div id="options"></div>
+    <button id="reset-options" class="button" type="button">옵션 초기화</button>
+  </aside>
+
+  <aside id="dev" class="dev" aria-label="개발자 모드">
+    <div class="dev-head">
+      <h2>이번 대화의 요청 기록</h2>
+      <button id="close-dev" type="button">닫기</button>
+    </div>
+    <p id="dev-empty">메시지를 보내면 요청과 응답이 여기에 나타납니다.</p>
+    <div id="dev-body" class="dev-body" hidden>
+      <div id="dev-requests" class="dev-tabs requests" role="group" aria-label="요청 선택"></div>
+      <div id="dev-sections" class="dev-tabs" role="group" aria-label="보기 선택"></div>
+      <p id="dev-caption" class="dev-caption"></p>
+      <pre id="dev-output" class="dev-output" tabindex="0"></pre>
+    </div>
+  </aside>
+
+  <div id="backdrop" class="backdrop" hidden></div>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" autofocus>취소</button>
+        <button class="button danger" value="delete">삭제</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
