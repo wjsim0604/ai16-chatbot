@@ -9,7 +9,7 @@ from typing import Annotated, AsyncIterator, Literal
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
@@ -30,7 +30,11 @@ MAX_OUTPUT_TOKENS = 4096
 DEFAULT_OUTPUT_TOKENS = 2048
 MAX_INPUT_CHARS = 8_000
 MAX_CONTEXT_CHARS = 24_000
+MAX_SYSTEM_CHARS = 16_000
 REQUESTS_PER_MINUTE = 10
+
+# 개발자 화면(/dev)에서 고를 수 있는 모델
+DEV_MODELS = ("deepseek/deepseek-v4.1-flash-1214", "mistralai/mistral-5-flash")
 
 TIMEOUT = httpx.Timeout(connect=10, read=240, write=30, pool=10)
 
@@ -50,6 +54,10 @@ class ChatRequest(BaseModel):
     top_k: Annotated[int, Field(ge=1, le=100)] | None = None
     top_p: Annotated[float, Field(gt=0, le=1)] | None = None
     max_tokens: Annotated[int, Field(ge=1, le=MAX_OUTPUT_TOKENS)] = DEFAULT_OUTPUT_TOKENS
+
+
+class DevChatRequest(ChatRequest):
+    system: Annotated[str, StringConstraints(max_length=MAX_SYSTEM_CHARS)] = ""
 
 
 # --- 요청 제한 ---------------------------------------------------------------
@@ -201,11 +209,13 @@ def sse(event: dict) -> str:
     return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
 
-async def relay(client: httpx.AsyncClient, response: httpx.Response, payload: dict, trimmed: bool) -> AsyncIterator[str]:
+async def relay(
+    client: httpx.AsyncClient, response: httpx.Response, model: str, sent: dict, trimmed: bool
+) -> AsyncIterator[str]:
     finish = usage = None
     source: dict = {}
     try:
-        yield sse({"type": "request", "sent": describe(payload)})
+        yield sse({"type": "request", "sent": sent})
         async for event in read_events(response):
             if isinstance(event, dict):
                 usage = read_usage(event) or usage
@@ -219,7 +229,7 @@ async def relay(client: httpx.AsyncClient, response: httpx.Response, payload: di
             raise UpstreamError(502)
         yield sse({"type": "done", "finish_reason": finish, "trimmed": trimmed, "usage": usage, **source})
     except (UpstreamError, httpx.HTTPError, ValueError, AttributeError) as error:
-        yield sse({"type": "error", "message": fail(error, payload["model"]).message, "usage": usage, **source})
+        yield sse({"type": "error", "message": fail(error, model).message, "usage": usage, **source})
     finally:
         # 브라우저가 중단하면 여기서 연결을 끊어 생성을 멈춘다.
         await response.aclose()
@@ -242,6 +252,11 @@ async def models() -> dict:
 
 @app.post("/api/chat")
 async def chat(body: ChatRequest, request: Request):
+    return await respond(body, request)
+
+
+async def respond(body: ChatRequest, request: Request, *, system: str = "", reveal: bool = False):
+    """모델에 요청하고 답을 돌려준다. reveal이면 실제로 보낸 messages도 함께 알려 준다."""
     model = next((m for m in await get_models(BASE_URL) if m["id"] == body.model), None)
     if model is None:
         raise HTTPException(400, "사용할 수 없는 모델입니다. 다른 모델을 선택해 주세요.")
@@ -256,6 +271,9 @@ async def chat(body: ChatRequest, request: Request):
     check_rate(request)
 
     payload, trimmed = build_payload(body, model)
+    if system.strip():
+        payload["messages"].insert(0, {"role": "system", "content": system})
+    sent = payload if reveal else describe(payload)
     client = httpx.AsyncClient(timeout=TIMEOUT)
     streaming = False
     try:
@@ -273,7 +291,7 @@ async def chat(body: ChatRequest, request: Request):
         if body.stream:
             streaming = True
             return StreamingResponse(
-                relay(client, response, payload, trimmed),
+                relay(client, response, model["id"], sent, trimmed),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
             )
@@ -288,21 +306,20 @@ async def chat(body: ChatRequest, request: Request):
             "usage": read_usage(data),
             "model": data.get("model"),
             "provider": data.get("provider"),
-            "sent": describe(payload),
+            "sent": sent,
         }
     except (UpstreamError, httpx.HTTPError, ValueError, LookupError, TypeError, AttributeError) as error:
         failure = fail(error, model["id"])
-        return JSONResponse({"detail": failure.message, "sent": describe(payload)}, status_code=failure.code)
+        return JSONResponse({"detail": failure.message, "sent": sent}, status_code=failure.code)
     finally:
         if not streaming:
             await client.aclose()
 
 
 # --- 화면 --------------------------------------------------------------------
-@app.get("/", include_in_schema=False)
-async def index() -> FileResponse:
+def page(path: Path) -> FileResponse:
     return FileResponse(
-        ROOT / "templates" / "index.html",
+        path,
         headers={
             "Cache-Control": "no-cache",
             "Content-Security-Policy": (
@@ -315,4 +332,60 @@ async def index() -> FileResponse:
     )
 
 
+@app.get("/", include_in_schema=False)
+async def index() -> FileResponse:
+    return page(ROOT / "templates" / "index.html")
+
+
+# --- 개발자 화면 (로컬 전용) ---------------------------------------------------
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "forwarded", "x-vercel-id")
+
+
+def local_only(request: Request) -> None:
+    """이 컴퓨터에서 직접 연 요청만 허용하고, 나머지에는 없는 주소처럼 답한다.
+
+    Host까지 보는 이유는 다른 사이트가 자기 도메인을 127.0.0.1로 돌려 접근하는 것을 막기 위해서다.
+    """
+    local = (
+        not os.getenv("VERCEL")
+        and request.client is not None
+        and request.client.host in LOCAL_HOSTS
+        and request.url.hostname in LOCAL_HOSTS
+        and not any(name in request.headers for name in PROXY_HEADERS)
+    )
+    if not local:
+        raise HTTPException(404)
+
+
+dev = APIRouter(dependencies=[Depends(local_only)])
+
+
+@dev.get("/dev")
+async def dev_page() -> FileResponse:
+    return page(ROOT / "dev" / "index.html")
+
+
+@dev.get("/dev/{name}")
+async def dev_asset(name: Literal["dev.js", "dev.css"]) -> FileResponse:
+    return page(ROOT / "dev" / name)
+
+
+@dev.get("/api/dev/models")
+async def dev_models() -> dict:
+    available = {m["id"]: m["name"] for m in await get_models(BASE_URL)}
+    return {
+        "models": [{"id": id_, "name": available[id_]} for id_ in DEV_MODELS if id_ in available],
+        "limits": {"input_chars": MAX_INPUT_CHARS, "system_chars": MAX_SYSTEM_CHARS},
+    }
+
+
+@dev.post("/api/dev/chat")
+async def dev_chat(body: DevChatRequest, request: Request):
+    if body.model not in DEV_MODELS:
+        raise HTTPException(400, "개발자 화면에서 사용할 수 없는 모델입니다.")
+    return await respond(body, request, system=body.system, reveal=True)
+
+
+app.include_router(dev)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")

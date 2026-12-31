@@ -1,3 +1,4 @@
+import { buildHistory, readEvents } from "/static/shared.js";
 import { renderMarkdown } from "/static/markdown.js";
 import { followLatest, refreshDev, renderDev, startTrace } from "/static/devtools.js";
 import { initMonitor, metricSummary, render as renderMonitor, startMetric } from "/static/monitor.js";
@@ -349,30 +350,6 @@ async function copyText(button, text) {
 }
 
 // --- 대화 -------------------------------------------------------------------
-// 답을 받지 못한 질문은 다음 요청의 문맥에서 뺀다.
-function buildHistory(messages) {
-  const history = [];
-  for (const { role, content } of messages) {
-    if (role === "assistant" && !content) history.pop();
-    else history.push({ role, content });
-  }
-  // 서버 상한(200개) 안에서 최근 대화만 보낸다. 글자 수 기준 정리는 서버가 한다.
-  return history.slice(-199);
-}
-
-async function* readEvents(response) {
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return;
-    buffer += value;
-    const parts = buffer.split("\n\n");
-    buffer = parts.pop();
-    for (const part of parts) if (part.startsWith("data: ")) yield JSON.parse(part.slice(6));
-  }
-}
-
 async function generate(session) {
   leaving = false;
   const model = modelOf(session.model);
@@ -514,6 +491,8 @@ function closeDrawers() {
 function bindEvents() {
   $("new-chat").onclick = () => { newSession(); showChat(); $("input").focus(); };
   $("open-monitor").onclick = closeDrawers;
+  // 배포된 사이트에는 /dev가 없으므로 로컬에서만 보여 준다. 실제 제한은 서버가 한다.
+  $("open-lab").hidden = !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   window.addEventListener("hashchange", renderView);
   initMonitor(confirmAction);
   $("open-sidebar").onclick = () => toggleDrawer("sidebar");

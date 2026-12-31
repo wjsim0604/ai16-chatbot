@@ -2,7 +2,7 @@
 
 URL을 아는 누구나 같은 키의 한도를 쓰므로, 여기 적힌 저가 모델만 호출할 수 있다.
 지원 옵션과 가격은 OpenRouter 모델 API(키 불필요)에서 가져오고,
-조회에 실패하면 아래 기본값(2026-12-30 확인)을 쓴다.
+조회에 실패하면 아래 기본값(2026-12-31 확인)을 쓴다.
 """
 
 import logging
@@ -19,6 +19,7 @@ RETRY_SECONDS = 60
 # (모델 ID, 표시 이름, 지원 옵션, 입력 가격, 출력 가격) - 가격은 100만 토큰당 USD
 _DEFAULTS = [
     ("deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", OPTIONS, 0.05, 0.24),
+    ("deepseek/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash 1214", OPTIONS, 0.15, 0.60),
     ("openai/gpt-6-luna", "GPT-6 Luna", ("max_tokens",), 0.10, 0.50),
     ("anthropic/claude-haiku-5.5", "Claude Haiku 5.5", ("max_tokens",), 0.10, 0.50),
     ("google/gemini-3.8-flash", "Gemini 3.8 Flash", ("temperature", "top_p", "max_tokens"), 0.825, 4.125),

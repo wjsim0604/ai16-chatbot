@@ -230,6 +230,92 @@ def test_catalog_merge():
 def test_page_and_models(client):
     page = client.get("/")
     assert page.status_code == 200 and "script-src 'self'" in page.headers["content-security-policy"]
-    for name in ("app.js", "markdown.js", "monitor.js", "devtools.js", "style.css"):
+    for name in ("app.js", "shared.js", "markdown.js", "monitor.js", "devtools.js", "style.css"):
         assert client.get(f"/static/{name}").status_code == 200
-    assert len(client.get("/api/models").json()["models"]) == 9
+    assert len(client.get("/api/models").json()["models"]) == 10
+
+
+# --- 개발자 화면 ---------------------------------------------------------------
+DEV_PATHS = ("/dev", "/dev/dev.js", "/dev/dev.css", "/api/dev/models")
+
+
+@pytest.fixture
+def local(client, monkeypatch):
+    monkeypatch.delenv("VERCEL", raising=False)
+    return TestClient(server.app, base_url="http://localhost:8000", client=("127.0.0.1", 50000))
+
+
+def ask_dev(client, **extra):
+    body = {"model": server.DEV_MODELS[0], "messages": [{"role": "user", "content": "안녕"}], "stream": False, **extra}
+    return client.post("/api/dev/chat", json=body)
+
+
+def test_dev_page_opens_locally(local):
+    assert all(local.get(path).status_code == 200 for path in DEV_PATHS)
+    assert "script-src 'self'" in local.get("/dev").headers["content-security-policy"]
+    assert [m["id"] for m in local.get("/api/dev/models").json()["models"]] == list(server.DEV_MODELS)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"vercel": True},
+        {"client": "192.168.0.7"},
+        {"base": "http://192.168.0.2:8000"},
+        {"base": "https://evil.example"},
+        {"headers": {"x-forwarded-for": "127.0.0.1"}},
+        {"headers": {"x-vercel-id": "icn1::x"}},
+    ],
+)
+def test_dev_is_hidden_outside_this_computer(local, monkeypatch, case):
+    if case.get("vercel"):
+        monkeypatch.setenv("VERCEL", "1")
+    outside = TestClient(
+        server.app,
+        base_url=case.get("base", "http://localhost:8000"),
+        client=(case.get("client", "127.0.0.1"), 50000),
+        headers=case.get("headers"),
+    )
+    assert all(outside.get(path).status_code == 404 for path in DEV_PATHS)
+    assert ask_dev(outside).status_code == 404 and Fake.seen == []
+
+
+@pytest.mark.parametrize("stream", [True, False])
+@pytest.mark.parametrize("system", ["", "  \n", " 짧게 답해.\n"])
+def test_dev_system_prompt(local, stream, system):
+    Fake.body = stream_body(delta("네", "stop")) if stream else json.dumps(
+        {"choices": [{"message": {"content": "네"}, "finish_reason": "stop"}]}
+    ).encode()
+    turns = [{"role": r, "content": r[0] * 7000} for r in ("user", "assistant") * 3] + [{"role": "user", "content": "끝"}]
+    response = ask_dev(local, system=system, messages=turns, stream=stream)
+    payload = Fake.seen[0][1]
+    expected = [{"role": "system", "content": system}] if system.strip() else []
+    assert payload["messages"] == expected + turns[-3:]
+    sent = (events(response)[0] if stream else response.json())["sent"]
+    assert sent == payload  # 화면에 보이는 내용이 실제 전송 내용과 같다
+    assert "test-key" not in response.text
+
+
+def test_empty_system_matches_user_screen(local):
+    ask_dev(local)
+    ask(local, stream=False, model=server.DEV_MODELS[0])
+    assert Fake.seen[0] == Fake.seen[1]
+
+
+def test_dev_rejects_other_input(local):
+    assert ask_dev(local, model=ALL).status_code == 400
+    assert ask_dev(local, system="x" * (server.MAX_SYSTEM_CHARS + 1)).status_code == 422
+    assert ask_dev(local, messages=[{"role": "system", "content": "x"}, {"role": "user", "content": "y"}]).status_code == 422
+    assert Fake.seen == []
+
+
+def test_user_screen_ignores_system(client):
+    ask(client, stream=False, system="몰래")
+    assert [m["role"] for m in Fake.seen[0][1]["messages"]] == ["user"]
+
+
+def test_dev_error_shows_sent_but_not_reason(local, caplog):
+    Fake.status, Fake.body = 404, b'{"error":{"code":404,"message":"policy sk-or-v1-abc"}}'
+    response = ask_dev(local, system="지시")
+    assert response.json()["sent"]["messages"][0] == {"role": "system", "content": "지시"}
+    assert "policy" not in response.text and "sk-or" not in response.text and "sk-or" not in caplog.text

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>개발자 화면 · 시스템 프롬프트 실험</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/dev/dev.css">
+  <script type="module" src="/dev/dev.js"></script>
+</head>
+<body class="lab">
+  <section class="lab-prompt" aria-labelledby="lab-title">
+    <header class="lab-head">
+      <h1 id="lab-title">시스템 프롬프트 실험</h1>
+      <a href="/">사용자 화면</a>
+    </header>
+
+    <div class="field grow">
+      <label for="system">시스템 프롬프트</label>
+      <textarea id="system" spellcheck="false" placeholder="예: 너는 초등학생에게 설명하는 과학 선생님이야. 세 문장 이내로 답해." aria-describedby="system-state"></textarea>
+      <p id="system-state" class="hint"></p>
+    </div>
+    <button id="reset-system" class="button" type="button">프롬프트 초기화</button>
+
+    <form id="save-form" class="field">
+      <label for="prompt-name">이름을 지정해 저장</label>
+      <div class="inline">
+        <input id="prompt-name" type="text" maxlength="60" autocomplete="off" placeholder="예: 과학 선생님">
+        <button id="save-prompt" class="button" type="submit">저장</button>
+      </div>
+    </form>
+
+    <div class="field">
+      <h2>저장한 프롬프트</h2>
+      <ul id="prompts" class="sessions prompts"></ul>
+      <p id="prompts-empty" class="hint">아직 없습니다. 저장하면 이 브라우저에만 남습니다.</p>
+    </div>
+  </section>
+
+  <main class="main">
+    <header class="topbar">
+      <label class="model-picker">
+        <span class="sr-only">모델</span>
+        <select id="model" disabled><option>모델 불러오는 중</option></select>
+      </label>
+      <label class="stream-check"><input id="stream" type="checkbox"> Stream</label>
+      <button id="new-chat" class="button" type="button">새 대화</button>
+    </header>
+    <div id="scroller" class="scroller"><div id="messages" class="messages"></div></div>
+    <form id="composer" class="composer">
+      <label class="sr-only" for="input">메시지</label>
+      <textarea id="input" rows="1" placeholder="메시지를 입력하세요"></textarea>
+      <button id="send" class="send" type="submit" disabled>보내기</button>
+    </form>
+    <p class="footnote"><span id="counter"></span>이 화면은 이 컴퓨터에서만 열립니다. 보낸 메시지는 실제 크레딧을 사용합니다.</p>
+    <p id="status" class="sr-only" role="status"></p>
+  </main>
+
+  <section class="lab-sent" aria-labelledby="sent-title">
+    <h2 id="sent-title">모델에 전송된 messages</h2>
+    <div id="sent-turns" class="turns" role="group" aria-label="요청 선택"></div>
+    <p id="sent-caption" class="hint"></p>
+    <pre id="sent-output" class="sent-output" tabindex="0" hidden></pre>
+  </section>
+
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button class="button" value="cancel" autofocus>취소</button>
+        <button id="confirm-ok" class="button danger" value="ok"></button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
